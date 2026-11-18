@@ -59,14 +59,18 @@ git archive HEAD | tar -x -C "${STAGE_DIR}"
 echo "==> 追加 submission/ 目录（含未提交的新材料）..."
 mkdir -p "${STAGE_DIR}/submission"
 # submission/ 中的新材料可能尚未提交，强制以工作区文件覆盖；本地原始 .mov 视频素材不入包（赛事要求只提交分享链接）
-tar -cf - -C "${SCRIPT_DIR}" --exclude='*.mov' . | tar -x -C "${STAGE_DIR}/submission/"
+tar -cf - -C "${SCRIPT_DIR}" --exclude='*.mov' --exclude='.DS_Store' . | tar -x -C "${STAGE_DIR}/submission/"
 
 echo "==> 覆盖 agh-integration/ 工作区（含被 gitignore 的 evidence/ 与未跟踪文件）..."
 mkdir -p "${STAGE_DIR}/agh-integration"
+# node_modules 与 e5 嵌入模型不入包（约 240MB，评审方按 03 文档用 npm ci / hf-mirror 获取）
 tar -cf - -C agh-integration \
   --exclude='./agnes-harness' \
   --exclude='./mhs-devices/.venv' \
   --exclude='./mhs-devices/m03.pid' \
+  --exclude='./agent-bff/node_modules' \
+  --exclude='./agent-bff/models' \
+  --exclude='.DS_Store' \
   . | tar -x -C "${STAGE_DIR}/agh-integration/"
 
 echo "==> 追加 agnes-harness 嵌套仓库源码快照（不含 node_modules/dist，评审方按 03 文档构建）..."
