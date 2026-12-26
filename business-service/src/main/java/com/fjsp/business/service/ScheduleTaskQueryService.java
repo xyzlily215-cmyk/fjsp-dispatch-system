@@ -1,5 +1,6 @@
 package com.fjsp.business.service;
 
+import java.util.List;
 import com.fjsp.business.common.LookupSupport;
 import com.fjsp.business.common.PageResponse;
 import com.fjsp.business.common.PageSupport;
@@ -36,6 +37,21 @@ public class ScheduleTaskQueryService {
         PageRequest pageable = PageSupport.of(page, size, PageSupport.DEFAULT_MAX_SIZE,
                 Sort.by(Sort.Direction.DESC, "createdAt"));
         return PageResponse.of(taskRepository.findAllBy(pageable), this::toSummary);
+    }
+
+    public List<ScheduleTaskSummaryResponse> comparisonPeer(String taskId) {
+        ScheduleTask task = findTask(taskId);
+        String peerMode = switch (task.getMode()) {
+            case "LOCAL_RESCHEDULE" -> "FULL_RESCHEDULE";
+            case "FULL_RESCHEDULE" -> "LOCAL_RESCHEDULE";
+            default -> "";
+        };
+        if (peerMode.isEmpty() || task.getEventId() == null || task.getOldPlanVersionId() == null) {
+            return List.of();
+        }
+        // 未产出版本的任务尚无 candidateGroupId，按完整事件和原计划匹配。
+        return taskRepository.findFirstByEventIdAndOldPlanVersionIdAndModeOrderByCreatedAtDescIdDesc(
+                task.getEventId(), task.getOldPlanVersionId(), peerMode).stream().map(this::toSummary).toList();
     }
 
     private ScheduleTaskSummaryResponse toSummary(ScheduleTask task) {

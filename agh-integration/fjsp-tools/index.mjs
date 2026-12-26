@@ -946,16 +946,19 @@ const tools = [
   {
     name: 'fjsp_experience_query',
     description:
-      '查询扰动处置经验库：历史同类事件采用的重调度模式/权重及结果（KPI 差值、扰动率、是否发布）。决定重调度策略前调用；传 query（当前情景的自然语言描述，如「M-05 主轴过热停机」）时走 agent-bff 的 RAG 语义检索（e5 向量 + BM25 混合召回，返回带 score 的最相似历史记录），BFF 不在线时回退本地统计；recommendation 按模式统计历史平均加权拖期差值并给出表现最好的模式，经验为空时为 null（此时按默认策略：LOCAL 优先）。',
+      '查询扰动处置经验库：历史同类事件采用的重调度模式/权重及结果（KPI 差值、扰动率、是否发布）。决定重调度策略前调用；传 query（当前情景的自然语言描述，如「M-05 主轴过热停机」）时走 agent-bff 的 RAG 语义检索（e5 向量 + BM25 混合召回，返回带 score 的最相似历史记录），有查询但检索不可用时报告失败，无可靠匹配时不推荐；recommendation 按模式统计历史平均加权拖期差值并给出表现最好的模式，依据不足时为 null，可对比本次局部与完全求解结果。',
     parameters: Obj({
       eventType: S({ description: 'BREAKDOWN（设备故障）或 NEW_ORDER（插单）；不传返回全部类型' }),
+      machineId: S({ description: '本次故障设备编号' }),
+      repairDurationMinutes: I({ description: '已确认的预计维修分钟数', minimum: 1 }),
+      note: S({ description: '事件原始描述，不补写原因' }),
       query: S({ description: '当前情景的自然语言描述，用于语义检索最相似的历史处置（如「M-05 主轴过热停机，维修 2 小时」）；不传则按时间倒序' }),
       limit: I({ description: '最多返回条数，默认 10' }),
       loadLevel: S({ description: '当前负荷水平 LOW / NORMAL / HIGH，传入后同类负荷的历史记录加权（语义检索路径生效）', enum: ['LOW', 'NORMAL', 'HIGH'] }),
       dueUrgency: S({ description: '当前交期紧迫度 LOW / MEDIUM / HIGH，传入后同紧迫度的历史记录加权（语义检索路径生效）', enum: ['LOW', 'MEDIUM', 'HIGH'] }),
     }),
     meta: READ,
-    async execute({ eventType, limit, query, loadLevel, dueUrgency }) {
+    async execute({ eventType, limit, query, loadLevel, dueUrgency, machineId, repairDurationMinutes, note }) {
       // RAG 语义检索优先：agent-bff 的 /rag/experience-query（本地 e5 向量 + BM25 混合召回）。
       // BFF 已加鉴权（P0）：携带业务服务 JWT（与 api() 同一来源）；未配置凭据时 BFF 返回 401，
       // 与 BFF 不在线一样回退到下方本地统计逻辑，保证工具永远可用。
@@ -967,7 +970,7 @@ const tools = [
             'Content-Type': 'application/json',
             ...(ragToken ? { Authorization: `Bearer ${ragToken}` } : {}),
           },
-          body: JSON.stringify({ eventType, query, limit: limit ?? 10, loadLevel, dueUrgency }),
+          body: JSON.stringify({ eventType, query, limit: limit ?? 10, loadLevel, dueUrgency, machineId, repairDurationMinutes, note }),
           signal: AbortSignal.timeout(4000),
         })
         if (res.ok) {
@@ -975,6 +978,7 @@ const tools = [
           if (data && data.ok) return result(data)
         }
       } catch { /* BFF 不可达：回退本地逻辑 */ }
+      if (query?.trim()) return result({ ok: false, error: { code: 'FJSP_RAG_UNAVAILABLE', message: '经验检索不可用，无法提供历史依据。' }, records: [], recommendation: null })
       // BFF 不可达：回退本地逻辑。feedback 行（任务 5.1 结果反馈）不是经验记录，本地回落一并跳过。
       const all = readExperience().filter((r) => r.kind !== 'feedback')
       const matched = (eventType ? all.filter((r) => r.eventType === eventType) : all)

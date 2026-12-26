@@ -97,6 +97,7 @@ export const Api = {
   tasks: async () => (await api('/schedule-tasks')).items,
   tasksPage: (page = 0, size = 20) => api(`/schedule-tasks?page=${page}&size=${size}`),
   task: (id) => api('/schedule-tasks/' + id),
+  comparisonPeer: (id) => api('/schedule-tasks/' + encodeURIComponent(id) + '/comparison-peer'),
   createTask: (payload) => api('/schedule-tasks', { method: 'POST', body: payload }),
   cancelTask: (id) => api('/schedule-tasks/' + encodeURIComponent(id) + '/cancel', { method: 'POST' }),
   retryTask: (id) => api('/schedule-tasks/' + encodeURIComponent(id) + '/retry', { method: 'POST' }),

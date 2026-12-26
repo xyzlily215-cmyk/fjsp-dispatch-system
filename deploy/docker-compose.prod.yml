@@ -82,6 +82,7 @@ services:
     depends_on:
       - business
     environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       AGENT_BFF_HOST: 0.0.0.0
       AGNES_HUB_URL: ws://127.0.0.1:4180/ws/hub
       FJSP_API_BASE: http://business:8081/api/v1

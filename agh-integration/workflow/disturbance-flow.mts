@@ -147,7 +147,15 @@ async function queryExperience(ctx: NodeContext): Promise<NodeAction | ErrorEnve
     event.eventType === 'BREAKDOWN'
       ? `${event.machineId} 设备故障停机，预计维修 ${event.repairDurationMinutes} 分钟`
       : `插单 ${event.orderCode}（${event.productFamily}×${event.quantity}，优先级 ${event.priority}）`
-  const out = await toolsOf(ctx).call('fjsp_experience_query', { eventType: event.eventType, query, limit: 10 })
+  const out = await toolsOf(ctx).call('fjsp_experience_query', {
+    eventType: event.eventType, query: [query, event.note].filter(Boolean).join(' '), limit: 10,
+    ...(event.machineId ? { machineId: event.machineId } : {}),
+    ...(event.repairDurationMinutes ? { repairDurationMinutes: event.repairDurationMinutes } : {}),
+    note: event.note ?? event.productFamily ?? '',
+  })
+  if (isErr(out) && out.error?.code === 'FJSP_RAG_UNAVAILABLE') {
+    return { action: 'advance', result: { experience: { records: [], recommendation: null, unavailable: true } } }
+  }
   if (isErr(out)) return out as ErrorEnvelope
   return { action: 'advance', result: { experience: { records: out.records ?? [], recommendation: out.recommendation ?? null } } }
 }

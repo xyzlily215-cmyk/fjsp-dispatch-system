@@ -5,34 +5,40 @@
         <h1>{{ reviseFrom ? '修订故障事件' : '设备故障' }}</h1>
         <p>{{ reviseFrom
           ? `更正事件 ${reviseFrom.eventCode}：创建携带 revisionOf 的新事件，原事件自动关闭`
-          : '登记设备故障事件，并触发重调度' }}</p>
+          : '登记设备停机信息，查看受影响工序并发起重调度' }}</p>
       </div>
     </div>
     <div v-if="reviseFrom" class="success-box" style="margin-bottom:12px">
       <b>修订模式</b>原事件 {{ reviseFrom.eventCode }}（设备 {{ reviseFrom.machineId || '-' }}）；维修结束时间与影响集合将按修订后字段重算。
     </div>
-    <div class="grid-2" style="grid-template-columns:1fr 1fr;align-items:start">
+    <AlarmScreenshot v-if="!reviseFrom" v-role="['DISPATCHER', 'ADMIN']" :machines="machines" :disabled="submitting"
+      @review="reviewing = $event" @apply="applyScreenshot" />
+    <div v-if="!reviewing" class="registration" :class="{ 'has-result': result }">
       <section class="card"><div class="section-pad">
         <h3 style="margin:0 0 14px;font-size:15px">{{ reviseFrom ? '修订内容' : '故障事件' }}</h3>
+        <p v-if="screenshotHints" role="status" class="applied-status">已回填，尚未登记。请核对后登记故障事件。</p>
         <div v-if="reviseFrom" class="form-row">
           <label class="required">修订原因</label>
           <input class="field" v-model="form.reason" placeholder="必填，随新事件保存">
         </div>
         <div class="form-row">
-          <label class="required">设备</label>
-          <select class="field" v-model="form.machineId" :disabled="!!reviseFrom">
+          <label for="fault-machine" class="required">设备</label>
+          <div><select id="fault-machine" ref="machineInput" class="field" v-model="form.machineId" :disabled="!!reviseFrom">
+            <option value="" disabled>请选择设备</option>
             <option v-for="m in machines" :key="m.machineId" :value="m.machineId">
               {{ m.machineId }} · {{ m.workCenterId }}（{{ m.status }}）
             </option>
-          </select>
+          </select><small v-if="screenshotHints && !form.machineId" class="field-hint">{{ screenshotHints.machine }}</small></div>
         </div>
         <div class="form-row">
-          <label class="required">发生时间</label>
-          <input type="datetime-local" class="field" v-model="form.occurredAt">
+          <label for="fault-time" class="required">发生时间</label>
+          <div><input id="fault-time" ref="timeInput" type="datetime-local" step="1" class="field" v-model="form.occurredAt">
+            <small v-if="screenshotHints && !form.occurredAt" class="field-hint">待确认 · 请补充报警时间</small></div>
         </div>
         <div class="form-row">
-          <label class="required">维修时长(分)</label>
-          <input type="number" class="field" v-model="form.repairDurationMinutes" min="1">
+          <label for="fault-duration" class="required">维修时长（分）</label>
+          <div><input id="fault-duration" ref="durationInput" type="number" class="field" v-model="form.repairDurationMinutes" min="1">
+            <small v-if="screenshotHints && !form.repairDurationMinutes" class="field-hint">{{ screenshotHints.duration }}</small></div>
         </div>
         <div class="form-row">
           <label>来源</label>
@@ -48,16 +54,15 @@
         </div>
         <div v-if="formErr" class="error-box">{{ formErr }}</div>
         <ErrorBox v-if="submitError" :error="submitError" :title="reviseFrom ? '修订提交失败' : '故障登记失败'" />
-        <button class="btn primary" style="width:100%;height:36px" v-role="['DISPATCHER', 'ADMIN']"
+        <button ref="submitButton" class="btn primary register-btn" v-role="['DISPATCHER', 'ADMIN']"
           :disabled="submitting" @click="submit">
           {{ submitting ? '提交中…' : (reviseFrom ? '提交修订' : '登记故障事件') }}
         </button>
-        <p class="muted" style="margin-top:10px">若事件正在被求解任务使用（E_EVENT_IN_PROCESS），或同设备存在维修区间重叠的未关闭故障（E_DUPLICATE），会以红色错误提示返回。</p>
+
       </div></section>
-      <section class="card"><div class="section-pad">
+      <section v-if="result" class="card"><div class="section-pad">
         <h3 style="margin:0 0 10px;font-size:15px">影响集合</h3>
-        <EventsImpactPanel v-if="result" :data="result.data" :detail="result.detail" />
-        <p v-else class="muted">提交事件后在此展示影响集合摘要与重调度入口。</p>
+        <EventsImpactPanel :data="result.data" :detail="result.detail" />
       </div></section>
     </div>
 
@@ -102,12 +107,13 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref, watch } from 'vue';
+import { nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Api } from '../api';
 import { toast, toastErr } from '../utils/ui';
 import { fmtDateTime, isoToLocalInput, localInputToIso, errMsg } from '../utils/format';
 import { useSharedStore } from '../stores/shared';
+import AlarmScreenshot from '../components/AlarmScreenshot.vue';
 import StatusTag from '../components/StatusTag.vue';
 import ErrorBox from '../components/ErrorBox.vue';
 import EventsImpactPanel from '../components/EventsImpactPanel.vue';
@@ -117,6 +123,12 @@ const route = useRoute();
 const router = useRouter();
 const shared = useSharedStore();
 
+const reviewing = ref(false);
+const screenshotHints = ref(null);
+const machineInput = ref(null);
+const timeInput = ref(null);
+const durationInput = ref(null);
+const submitButton = ref(null);
 const machines = ref([]);
 const eventsPage = ref({ items: [], page: 0, size: 10, total: 0, totalPages: 0 });
 const loading = ref(true);
@@ -133,6 +145,8 @@ const form = reactive({
 });
 
 function resetForm() {
+  reviewing.value = false;
+  screenshotHints.value = null;
   const rev = reviseFrom.value;
   form.reason = '';
   form.machineId = rev
@@ -220,9 +234,26 @@ async function close(ev) {
   }
 }
 
+async function applyScreenshot(fields, hints) {
+  reviewing.value = false;
+  screenshotHints.value = hints;
+  Object.assign(form, fields, { source: 'manual' });
+  formErr.value = '';
+  submitError.value = null;
+  result.value = null;
+  await nextTick();
+  const focusTarget = !form.machineId ? machineInput : !form.occurredAt ? timeInput
+    : !form.repairDurationMinutes ? durationInput : submitButton;
+  focusTarget.value?.focus();
+}
+
 async function submit() {
   formErr.value = '';
   submitError.value = null;
+  if (!form.machineId) { formErr.value = '请选择故障设备'; return; }
+  if (!Number.isSafeInteger(Number(form.repairDurationMinutes)) || Number(form.repairDurationMinutes) < 1) {
+    formErr.value = '请确认预计维修时长，并填写正整数分钟数'; return;
+  }
   const occurred = localInputToIso(form.occurredAt);
   if (!occurred) { formErr.value = '请填写故障发生时间'; return; }
   submitting.value = true;
@@ -252,6 +283,7 @@ async function submit() {
     }
     let detail = null;
     try { detail = await Api.event(r.eventId); } catch (e) { /* 详情加载失败仅影响明细展示 */ }
+    screenshotHints.value = null;
     result.value = { data: r, detail };
     reloadEvents();
   } catch (e) {
@@ -264,3 +296,19 @@ async function submit() {
 watch(() => route.query.reviseFrom, init);
 onMounted(init);
 </script>
+
+<style scoped>
+.registration { display: grid; gap: 14px; align-items: start; }
+.registration.has-result { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.registration .form-row { max-width: 740px; }
+.registration .field { min-width: 0; }
+.applied-status { padding: 10px 12px; border-left: 3px solid #47897a; background: #eef8f4; color: #285f50; }
+.field-hint { display: block; margin-top: 4px; color: #89530a; }
+.register-btn { margin-left: 122px; }
+@media (max-width: 880px) { .registration.has-result { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 580px) {
+  .registration .form-row { grid-template-columns: minmax(0,1fr); gap: 4px; }
+  .registration .form-row label { text-align: left; }
+  .register-btn { margin-left: 0; }
+}
+</style>

@@ -47,6 +47,9 @@ public interface ScheduleTaskRepository extends JpaRepository<ScheduleTask, Stri
 
     List<ScheduleTask> findByStatusAndNextRetryAtLessThanEqual(String status, OffsetDateTime now);
 
+    Optional<ScheduleTask> findFirstByEventIdAndOldPlanVersionIdAndModeOrderByCreatedAtDescIdDesc(
+            String eventId, String oldPlanVersionId, String mode);
+
     List<ScheduleTask> findByEventId(String eventId);
 
     List<ScheduleTask> findAllByOrderByCreatedAtDesc(Pageable pageable);

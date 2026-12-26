@@ -120,6 +120,8 @@ export const RAG_QUERY_REQUEST: Schema = {
   type: 'object',
   properties: {
     eventType: { type: 'string' },
+    machineId: { type: 'string' }, note: { type: 'string' },
+    repairDurationMinutes: { type: 'integer', minimum: 1 },
     query: { type: 'string' },
     limit: { type: 'integer', minimum: 1, maximum: 100 },
     // 任务 5.1：可选情景字段，参与同类场景加权（向后兼容，不升版）
@@ -354,6 +356,17 @@ export const IMPORT_CONVERT_RESULT: Schema = {
   },
 }
 
+export const ALARM_FIELDS: Schema = {
+  type: 'object', additionalProperties: false,
+  required: ['machineId', 'occurredAt', 'note', 'repairDurationMinutes'],
+  properties: {
+    machineId: { type: ['string', 'null'], maxLength: 128 },
+    occurredAt: { type: ['string', 'null'], pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$' },
+    note: { type: ['string', 'null'], maxLength: 2000 },
+    repairDurationMinutes: { type: ['integer', 'null'], minimum: 1, maximum: 2147483647 },
+  },
+}
+
 export const IMPORT_UPLOAD_RESULT: Schema = {
   type: 'object',
   required: ['ok', 'uploadId', 'fileName', 'csvPath', 'rows', 'converted'],
@@ -501,6 +514,10 @@ export const HTTP_CONTRACT: EndpointContract[] = [
     responses: { 200: RAG_QUERY_RESULT, 400: ERROR_RESPONSE, 401: ERROR_RESPONSE },
   },
   {
+    method: 'POST', path: '/agent-api/alarms/recognize', summary: '识别单条设备告警截图（调度员或管理员，原始图片最大 10 MiB）', auth: 'bearer',
+    responses: { 200: ALARM_FIELDS, 401: ERROR_RESPONSE, 403: ERROR_RESPONSE, 413: ERROR_RESPONSE, 415: ERROR_RESPONSE, 429: ERROR_RESPONSE, 502: ERROR_RESPONSE, 503: ERROR_RESPONSE, 504: ERROR_RESPONSE },
+  },
+  {
     method: 'POST', path: '/agent-api/import/upload', summary: '导入文件上传暂存（body 为文件二进制，filename 走 query；CSV 原样落盘，xlsx 先转 CSV；仅暂存不触发业务写）', auth: 'bearer',
     responses: { 200: IMPORT_UPLOAD_RESULT, 400: ERROR_RESPONSE, 401: ERROR_RESPONSE, 413: ERROR_RESPONSE },
   },
@@ -557,6 +574,10 @@ export function buildOpenApi(): Record<string, unknown> {
         { name: 'objectId', in: 'query', required: false, schema: { type: 'string' }, description: '业务对象 ID（与 objectType 成对）' },
         { name: 'format', in: 'query', required: false, schema: { type: 'string', enum: ['json', 'jsonl'] }, description: 'jsonl 导出完整链供复核（application/x-ndjson）' },
       ]
+    }
+    if (ep.path === '/agent-api/alarms/recognize') {
+      op.requestBody = { required: true, content: Object.fromEntries(['image/png', 'image/jpeg', 'image/webp']
+        .map(mime => [mime, { schema: { type: 'string', format: 'binary' } }])) }
     }
     if (ep.requestBody) {
       op.requestBody = { required: true, content: { 'application/json': { schema: ep.requestBody } } }

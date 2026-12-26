@@ -1,5 +1,6 @@
 package com.fjsp.business.controller;
 
+import java.util.List;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -84,6 +85,11 @@ public class ScheduleTaskController {
     @PostMapping("/{taskId}/cancel")
     public ApiResponse<ScheduleTaskDetailResponse> cancel(@PathVariable String taskId) {
         return ApiResponse.ok(taskService.cancelTask(taskId));
+    }
+
+    @GetMapping("/{taskId}/comparison-peer")
+    public ApiResponse<List<ScheduleTaskSummaryResponse>> comparisonPeer(@PathVariable String taskId) {
+        return ApiResponse.ok(taskService.comparisonPeer(taskId));
     }
 
     @GetMapping

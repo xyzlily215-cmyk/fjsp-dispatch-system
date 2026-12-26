@@ -1,5 +1,6 @@
 package com.fjsp.business.service;
 
+import java.util.List;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fjsp.business.common.PageResponse;
 import com.fjsp.business.dto.CreateTaskRequest;
@@ -46,6 +47,10 @@ public class TaskService {
 
     public ScheduleTaskDetailResponse getTask(String taskId) {
         return queryService.getTask(taskId);
+    }
+
+    public List<ScheduleTaskSummaryResponse> comparisonPeer(String taskId) {
+        return queryService.comparisonPeer(taskId);
     }
 
     public PageResponse<ScheduleTaskSummaryResponse> listTasks(Integer page, Integer size) {

@@ -14,7 +14,7 @@ const expFile = join(tmpDir, 'experience.jsonl')
 process.env.FJSP_EXPERIENCE_FILE = expFile
 delete process.env.FJSP_RAG_NEGATIVE_POLICY
 
-const TS = '2026-11-01T00:00:00Z' // 所有对照记录同 ts，排除时间衰减差异（单测时间衰减见 internals 断言）
+const TS = new Date().toISOString() // 所有对照记录同 ts，排除时间衰减差异（单测时间衰减见 internals 断言）
 const writeLines = (lines: unknown[]) => writeFileSync(expFile, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
 
 // 降权对照组：A/B 检索文本（机床+故障描述）相同，仅模式/KPI/负荷不同，B 被驳回
@@ -123,7 +123,14 @@ writeLines([REC_A, REC_B, FB_B, REC_F, FB_F])
 // ---- 7. 默认策略空查询词不报错 ----
 {
   const r = await experienceQuery({ query: '不存在的情景词zqx' })
-  assert(r.ok === true, '无匹配查询正常返回 ok=true')
+  assert(r.ok && r.matched === 0 && r.recommendation === null, '无匹配时不引用最近记录')
+  const unrelated = await experienceQuery({ eventType: 'BREAKDOWN', machineId: 'M-05', query: 'M-05 冷却泵泄漏', note: '冷却泵泄漏' })
+  assert(unrelated.records.length === 0 && !unrelated.recommendation, '同一设备不同故障不构成可靠支持')
+  const reference = await experienceQuery({ eventType: 'BREAKDOWN', machineId: 'M-03', query: 'M-03 主轴过热', note: '主轴过热' })
+  assert(reference.records.some(r => 'evidence' in r && JSON.stringify(r.evidence).includes('本次 M-03，历史 M-05')), '相同故障描述与不同设备可核对')
+  writeLines([{ ...REC_A, repairDurationMinutes: 40 }])
+  const sparse = await experienceQuery({ query: 'BREAKDOWN M-05', note: '', machineId: 'M-05', repairDurationMinutes: 40 })
+  assert(sparse.matched === 1, '没有备注时设备与维修时长两个事实均匹配')
 }
 
 // ---- 8. 反馈合并取最新 ----

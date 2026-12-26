@@ -11,7 +11,7 @@
         <button class="btn" @click="exportCsv">导出候选版本 CSV</button>
       </div>
     </div>
-    <AiInsightCard title="AI 方案顾问" :actions="aiActions" style="margin-bottom:12px" />
+
     <section class="card section-card">
       <div class="toolbar"><div class="filters">
         <span class="filter-label">基准版本</span>
@@ -28,6 +28,38 @@
       <div v-else-if="diffLoading" class="loading-block"><div class="spin"></div><div>正在计算差异…</div></div>
       <ErrorBox v-else-if="diffError" :error="diffError" title="差异计算失败" />
       <template v-else-if="diff">
+        <section v-if="groupVisible" class="decision">
+          <header><h2>重调度方案选择</h2><button class="btn small" @click="runDiff">刷新方案状态</button></header>
+          <p class="muted">同一事件与原计划，统一相对 {{ diff.baselineVersionCode }} 统计工序调整。</p>
+          <div class="alternatives">
+            <article v-for="row in groupRows" :key="row.type" :class="{ selected: row.v?.id === candidateId }">
+              <header><h3>{{ row.type === 'LOCAL' ? '局部重排' : '完全重排' }}</h3>
+                <span v-if="row.v" class="muted">{{ row.v.versionCode }} · <StatusTag :status="row.v.status" /></span>
+              </header>
+              <template v-if="row.groups">
+                <dl>
+                  <div><dt>加权拖期</dt><dd>{{ row.v.kpi?.weightedTardinessMinutes ?? '—' }} <small>分钟</small></dd></div>
+                  <div><dt>延期订单</dt><dd>{{ row.v.kpi?.nTardy ?? '—' }} <small>单</small></dd></div>
+                  <div v-for="key in ['changed','machines']" :key="key"><dt>{{ labels[key] }}</dt>
+                    <dd><button class="metric" @click="inspect(row, key)" :aria-label="labels[key] + '，查看' + row.groups[key].length + '道工序'">{{ row.groups[key].length }} 道 ↗</button></dd></div>
+                </dl>
+                <details class="extra-kpi"><summary>更多指标</summary>
+                  <p>总完工时间 {{ fmtMinutes(row.v.kpi?.cMaxMinutes) }} · 计划扰动 {{ row.v.kpi?.deltaPlan?.deltaPlan?.toFixed(3) ?? '—' }}</p>
+                  <p>偏移 {{ row.d.summary?.timeShiftedCount ?? '—' }} 道 · 换序 {{ row.d.summary?.sequenceChangedCount ?? '—' }} 道</p>
+                </details>
+                <button class="btn small" @click="inspect(row, 'smart')">查看方案明细</button>
+              </template>
+              <ErrorBox v-else-if="row.error" :error="row.error" title="候选方案加载失败" />
+              <p v-else-if="row.task" role="status"><StatusTag :status="row.task.status" /> · {{ row.task.taskCode }} · 尚无候选版本</p>
+              <p v-else class="muted" role="status">{{ row.message }}</p>
+            </article>
+          </div>
+          <div v-if="comparisonText" class="decision-note">
+            <strong>{{ comparisonText }}</strong>
+            <label>选择依据 <select class="field" v-model="priority"><option value="delivery">交期优先</option><option value="stability">少动原计划</option></select></label>
+            <span>{{ preferenceText }}</span>
+          </div>
+        </section>
         <div class="compare-top">
           <div class="compare-score"><label>总完工时间 C_max</label><b>{{ fmtMinutes(kpi.cMaxMinutes) }}</b><br>
             <em :class="deltaInfo(kd.cMaxMinutes != null ? kd.cMaxMinutes / 60 : null).cls">{{ deltaInfo(kd.cMaxMinutes != null ? kd.cMaxMinutes / 60 : null).text }}</em></div>
@@ -39,13 +71,13 @@
             <em>{{ summary.timeShiftedCount || 0 }} 偏移 / {{ summary.machineChangedCount || 0 }} 换机 / {{ summary.sequenceChangedCount || 0 }} 顺序</em></div>
         </div>
         <div class="section-pad" style="border-bottom:1px solid #ebeef5;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-          <span class="muted" style="flex:1;min-width:280px">对比 {{ diff.baselineVersionCode }} → {{ diff.candidateVersionCode }}：共 {{ summary.comparedOperations ?? '-' }} 道工序，
-            新增 {{ (summary.addedOperations || []).length }} 道，移除 {{ (summary.removedOperations || []).length }} 道，发生变化 {{ changedOps.length }} 道。</span>
-          <div v-if="removedSet.size" class="error-box" style="margin:10px 0 0">移除工序：{{ [...removedSet].join('、') }}</div>
-          <select class="field" v-model="opFilter" style="width:auto">
-            <option value="smart">变化 + 冻结</option>
-            <option value="changed">仅变化</option>
-            <option value="all">全部工序</option>
+          <strong ref="detailsHeading" tabindex="-1">工序明细 · {{ diff.candidateVersionCode }}</strong>
+          <span class="muted">共有工序 {{ summary.comparedOperations ?? '—' }} 道</span>
+          <div class="detail-counts">
+            <button v-for="key in countKeys" :key="key" class="btn small" :aria-pressed="opFilter === key" @click="opFilter = key">{{ labels[key] }} {{ groups[key].length }}</button>
+          </div>
+          <select class="field" aria-label="筛选工序明细" v-model="opFilter" style="width:auto">
+            <option v-for="(name, key) in labels" :key="key" :value="key">{{ name }}</option>
           </select>
         </div>
         <div class="table-wrap"><table class="data-table">
@@ -54,8 +86,8 @@
             <tr v-for="o in displayOps" :key="o.operationId">
               <td>
                 {{ o.operationId }}
-                <span v-if="addedSet.has(o.operationId)" class="tag green">新增</span>
-                <span v-if="o.frozen" class="tag orange">冻结</span>
+                <span v-if="o.isAdded" class="tag green">新增</span>
+                <span v-if="o.isRemoved" class="tag red">移除</span>
               </td>
               <td>{{ o.oldMachineId || '-' }}<br><span class="muted">{{ fmtDateTime(o.oldStartAt) }}</span></td>
               <td>{{ o.newMachineId || '-' }}<br><span class="muted">{{ fmtDateTime(o.newStartAt) }}</span></td>
@@ -66,8 +98,9 @@
                 <template v-if="o.reasonCode"><br><span class="muted">{{ reasonText(o.reasonCode) }}</span></template>
               </td>
               <td>
-                <span v-if="o.frozen" class="tag gray">冻结未动</span>
+                <span v-if="o.isAdded || o.isRemoved" class="muted">—</span>
                 <span v-else-if="o.timeShiftMinutes || o.machineChanged || o.sequenceChanged" class="tag blue">已调整</span>
+                <span v-else-if="o.frozen" class="tag gray">冻结未动</span>
                 <span v-else class="tag green">保持</span>
               </td>
             </tr>
@@ -75,42 +108,15 @@
           </tbody>
         </table></div>
 
-        <!-- F-08：同候选组（局部/完全重调度）并列比较，异步填充，不阻塞主差异渲染 -->
-        <div v-if="groupVisible" class="section-pad" style="border-top:1px solid #ebeef5">
-          <h3 style="margin:0 0 10px;font-size:15px">同候选组并列比较（{{ candVer.candidateGroupId }}）</h3>
-          <div v-if="groupLoading" class="loading-block"><div class="spin"></div><div>正在计算组内差异…</div></div>
-          <div v-else class="table-wrap"><table class="data-table">
-            <thead><tr><th>版本</th><th>候选类型</th><th>状态</th><th>C_max</th><th>加权拖期</th><th>延期订单</th><th>Δ_plan</th><th>偏移/换机/顺序</th><th>操作</th></tr></thead>
-            <tbody>
-              <tr v-for="row in groupRows" :key="row.v.id">
-                <td>{{ row.v.versionCode }} <span v-if="row.v.id === candVer.id" class="tag blue">当前选中</span></td>
-                <td><StatusTag v-if="row.v.candidateType" :status="row.v.candidateType" /><template v-else>-</template></td>
-                <td><StatusTag :status="row.v.status" /></td>
-                <template v-if="row.error">
-                  <td colspan="5"><ErrorBox :error="row.error" title="差异计算失败" /></td>
-                </template>
-                <template v-else>
-                  <td>{{ fmtMinutes(kpiOf(row.v).cMaxMinutes) }}</td>
-                  <td>{{ fmtMinutes(kpiOf(row.v).weightedTardinessMinutes) }}</td>
-                  <td>{{ kpiOf(row.v).nTardy ?? '-' }}</td>
-                  <td>{{ dPlanOf(row.v) !== null ? dPlanOf(row.v).toFixed(3) : '-' }}</td>
-                  <td><span class="muted">{{ (row.d.summary || {}).timeShiftedCount || 0 }} / {{ (row.d.summary || {}).machineChangedCount || 0 }} / {{ (row.d.summary || {}).sequenceChangedCount || 0 }}</span></td>
-                </template>
-                <td>
-                  <span v-if="row.v.id === candVer.id" class="muted">-</span>
-                  <button v-else class="btn small" @click="pickCandidate(row.v.id)">设为候选</button>
-                </td>
-              </tr>
-            </tbody>
-          </table></div>
-        </div>
       </template>
     </section>
+    <AiInsightCard title="AI 方案顾问" :actions="aiActions" style="margin-top:12px" />
   </AsyncPage>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
+import { classifyOperations, tradeoff } from '../utils/planComparison';
 import { Api } from '../api';
 import { toast, toastErr } from '../utils/ui';
 import { fmtDateTime, fmtMinutes, impactText, reasonText } from '../utils/format';
@@ -149,36 +155,35 @@ const diffLoading = ref(false);
 const diffError = ref(null);
 
 const groupVisible = ref(false);
-const groupLoading = ref(false);
 const groupRows = ref([]);
-/* 旧版基准版本持久在 Shared 中：仅当入口预选或点过「开始对比」时基准才算显式指定；
- * 否则组内「设为候选」会按新候选的 parentId 重推基准 */
-const baselineExplicit = ref(false);
 
 const canDiff = computed(() => baselineId.value && candidateId.value && baselineId.value !== candidateId.value);
 const kpi = computed(() => (candVer.value && candVer.value.kpi) || {});
 const kd = computed(() => (diff.value && diff.value.kpiDiff) || {});
 const summary = computed(() => (diff.value && diff.value.summary) || {});
 const deltaPlan = computed(() => (kpi.value.deltaPlan ? kpi.value.deltaPlan.deltaPlan : null));
-const changedOps = computed(() => ((diff.value && diff.value.operations) || []).filter(o =>
-  o.timeShiftMinutes || o.machineChanged || o.sequenceChanged || o.frozen || o.impactType));
-const addedSet = computed(() => new Set(summary.value.addedOperations || []));
-const removedSet = computed(() => new Set(summary.value.removedOperations || []));
-
-/* 表格筛选：smart=变化+冻结+影响（默认）；changed=仅实际变更（偏移/换机/换序/新增）；all=全部工序 */
+const groups = computed(() => classifyOperations(diff.value));
+const labels = { smart: '变化、冻结与受影响', changed: '实际调整', machines: '换机', frozen: '冻结未动', affected: '受影响（共有工序）', added: '新增', removed: '移除', all: '全部工序' };
+const countKeys = ['changed', 'machines', 'frozen', 'affected', 'added', 'removed'];
 const opFilter = ref('smart');
-const displayOps = computed(() => {
-  if (opFilter.value === 'smart') return changedOps.value;
-  const ops = (diff.value && diff.value.operations) || [];
-  if (opFilter.value === 'changed') {
-    return ops.filter(o => o.timeShiftMinutes || o.machineChanged || o.sequenceChanged
-      || addedSet.value.has(o.operationId) || o.isAdded);
-  }
-  return ops;
+const displayOps = computed(() => groups.value[opFilter.value]);
+const priority = ref('delivery');
+const detailsHeading = ref(null);
+const comparisonText = computed(() => tradeoff(groupRows.value[0], groupRows.value[1]));
+const preferenceText = computed(() => {
+  const [local, full] = groupRows.value;
+  if (!local?.groups || !full?.groups) return '';
+  const delivery = priority.value === 'delivery';
+  const a = delivery ? local.v.kpi?.weightedTardinessMinutes : local.groups.changed.length;
+  const b = delivery ? full.v.kpi?.weightedTardinessMinutes : full.groups.changed.length;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return '此项数据不足。';
+  if (a === b) return '两套方案在此项上持平。';
+  return (a < b ? '局部重排' : '完全重排') + (delivery ? '的加权拖期更低。' : '调整的工序更少。');
 });
 
 function deltaInfo(v, invert = true) {
-  if (v === null || v === undefined || v === 0) return { cls: 'good', text: '±0' };
+  if (v == null) return { cls: '', text: '—' };
+  if (v === 0) return { cls: 'good', text: '±0' };
   const better = invert ? v < 0 : v > 0;
   return { cls: better ? 'good' : 'bad', text: (v > 0 ? '+' : '') + (typeof v === 'number' && !Number.isInteger(v) ? v.toFixed(3) : v) };
 }
@@ -188,68 +193,78 @@ function changeTags(o) {
   if (o.machineChanged) tags.push({ text: '换机', color: 'red' });
   if (o.sequenceChanged) tags.push({ text: '顺序变化', color: 'orange' });
   if (o.timeShiftMinutes) tags.push({ text: `偏移 ${o.timeShiftMinutes > 0 ? '+' : ''}${o.timeShiftMinutes}min`, color: 'blue' });
+  if (o.isRemoved) tags.push({ text: '移除', color: 'red' });
   if (o.isAdded) tags.push({ text: '新增', color: 'green' });
   if (!tags.length) tags.push({ text: '不变', color: 'gray' });
   return tags;
 }
 
-const kpiOf = (v) => v.kpi || {};
-const dPlanOf = (v) => (kpiOf(v).deltaPlan ? kpiOf(v).deltaPlan.deltaPlan : null);
-
+let generation = 0;
 async function runDiff() {
+  const token = ++generation;
   diff.value = null; candVer.value = null; diffError.value = null;
-  groupVisible.value = false; groupRows.value = [];
+  groupVisible.value = false; groupRows.value = []; opFilter.value = 'smart';
+  diffLoading.value = Boolean(canDiff.value);
   if (!canDiff.value) return;
-  diffLoading.value = true;
   try {
-    [diff.value, candVer.value] = await Promise.all([
-      Api.diff(candidateId.value, baselineId.value),
-      Api.planVersion(candidateId.value),
-    ]);
+    const [d, v] = await Promise.all([Api.diff(candidateId.value, baselineId.value), Api.planVersion(candidateId.value)]);
+    if (token !== generation) return;
+    diff.value = d; candVer.value = v;
+    if (v.parentId === baselineId.value && ['LOCAL', 'FULL'].includes(v.candidateType)) loadGroup(v, d, token);
   } catch (e) {
-    diffError.value = e;
-    diffLoading.value = false;
-    return;
+    if (token === generation) diffError.value = e;
+  } finally {
+    if (token === generation) diffLoading.value = false;
   }
-  diffLoading.value = false;
-  loadGroup();
 }
 
-/* 同 candidateGroupId 的候选方案（局部/完全）并列：KPI、计划扰动与变更规模相对同一基准版本比较 */
-async function loadGroup() {
-  if (!candVer.value || !candVer.value.candidateGroupId) return;
-  const members = versions.value.filter(v => v.candidateGroupId === candVer.value.candidateGroupId).slice(0, 4);
-  if (members.length < 2) return;
+async function loadGroup(v, d, token) {
+  const other = v.candidateType === 'LOCAL' ? 'FULL' : 'LOCAL';
+  const current = { type: v.candidateType, v, d, groups: classifyOperations(d) };
+  const peer = { type: other, message: '正在查询另一套方案…' };
+  const setRows = () => {
+    if (token === generation) groupRows.value = v.candidateType === 'LOCAL' ? [current, { ...peer }] : [{ ...peer }, current];
+  };
   groupVisible.value = true;
-  groupLoading.value = true;
-  const rows = [];
-  for (const v of members) {
-    if (v.id === candVer.value.id) { rows.push({ v, d: diff.value }); continue; }
-    try { rows.push({ v, d: await Api.diff(v.id, baselineId.value) }); }
-    catch (e) { rows.push({ v, error: e }); }
-  }
-  groupRows.value = rows;
-  groupLoading.value = false;
+  setRows();
+  const base = baselineId.value;
+  try {
+    let otherVersion;
+    if (v.taskId) {
+      const [task] = await Api.comparisonPeer(v.taskId);
+      peer.task = task;
+      if (task?.planVersionId) otherVersion = await Api.planVersion(task.planVersionId);
+      peer.message = '同一事件与原计划下暂无此模式的求解任务。';
+    } else {
+      // Older versions can lack task links; compare recorded versions only.
+      otherVersion = versions.value.find(x => v.candidateGroupId && x.candidateGroupId === v.candidateGroupId && x.parentId === v.parentId && x.candidateType === other);
+      peer.message = '历史版本缺少任务关联，无法确认另一套方案状态。';
+    }
+    if (otherVersion && token === generation) {
+      peer.v = otherVersion;
+      peer.d = await Api.diff(otherVersion.id, base);
+      peer.groups = classifyOperations(peer.d);
+      if (token === generation && !versions.value.some(x => x.id === otherVersion.id)) versions.value.push(otherVersion);
+    }
+  } catch (e) { peer.error = e; }
+  setRows();
 }
 
 function runCompare() {
   baselineId.value = selBaseline.value;
   candidateId.value = selCandidate.value;
-  baselineExplicit.value = true;
   runDiff();
 }
 
-function pickCandidate(id) {
-  selCandidate.value = id;
-  candidateId.value = id;
-  if (!baselineExplicit.value) {
-    const cand = versions.value.find(v => v.id === id);
-    const b = (cand && cand.parentId && versions.value.some(v => v.id === cand.parentId))
-      ? cand.parentId
-      : (versions.value.find(v => v.id !== id) || {}).id;
-    selBaseline.value = baselineId.value = b;
-  }
-  runDiff();
+async function inspect(row, filter) {
+  // Reuse the already compared result and keep both cards relative to the same baseline.
+  selBaseline.value = baselineId.value;
+  selCandidate.value = candidateId.value = row.v.id;
+  candVer.value = row.v; diff.value = row.d;
+  opFilter.value = filter;
+  await nextTick();
+  detailsHeading.value?.focus({ preventScroll: true });
+  detailsHeading.value?.scrollIntoView({ block: 'center' });
 }
 
 async function exportCsv() {
@@ -262,7 +277,11 @@ async function exportCsv() {
 onMounted(async () => {
   loading.value = true; error.value = null;
   try {
-    versions.value = await Api.planVersions();
+    const first = await Api.planVersionsPage(0, 100);
+    versions.value = first.items.slice();
+    for (let page = 1; page < first.totalPages; page++) {
+      versions.value.push(...(await Api.planVersionsPage(page, 100)).items);
+    }
   } catch (e) {
     error.value = e;
     loading.value = false;
@@ -277,7 +296,6 @@ onMounted(async () => {
   shared.compareBaselineId = null;
   shared.compareCandidateId = null;
 
-  baselineExplicit.value = versions.value.some(v => v.id === b);
   if (!versions.value.some(v => v.id === c)) c = versions.value[0].id;
   if (!versions.value.some(v => v.id === b)) {
     const cand = versions.value.find(v => v.id === c);
@@ -290,3 +308,27 @@ onMounted(async () => {
   runDiff();
 });
 </script>
+
+<style scoped>
+.decision { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.decision header, .decision-note, .detail-counts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.decision header { justify-content: space-between; }
+.decision h2, .decision h3, .decision dd { margin: 0; }
+.decision h2 { font-size: 16px; }
+.decision h3 { font-size: 15px; }
+.alternatives { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.alternatives article { border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+.alternatives .selected { border-color: #90b7ee; }
+.alternatives dl { display: grid; grid-template-columns: repeat(auto-fit,minmax(85px,1fr)); gap: 10px; }
+.alternatives dt { color: var(--muted); font-size: 12px; }
+.alternatives dd { font-weight: 600; font-size: 17px; }
+.alternatives small { font-size: 12px; }
+.extra-kpi { margin-bottom: 10px; color: var(--muted); }
+.extra-kpi summary { cursor: pointer; }
+.metric { padding: 0; border: 0; background: transparent; color: #0958d9; font: inherit; cursor: pointer; }
+.decision-note { margin-top: 12px; padding: 10px; background: #f1f6fb; }
+.decision-note strong { width: 100%; }
+.detail-counts { gap: 5px; }
+.detail-counts button[aria-pressed="true"] { background: var(--blue); color: white; }
+@media (max-width: 760px) { .alternatives { grid-template-columns: 1fr; } }
+</style>

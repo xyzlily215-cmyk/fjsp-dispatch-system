@@ -266,6 +266,11 @@ resetFetch(() => {
   assert(s.total === s.records.length || s.total >= s.records.length, 'total 口径与记录一致（feedback 行不计入）')
 }
 
+{
+  const { structured } = await toolMap.get('fjsp_experience_query').execute({ eventType: 'BREAKDOWN', query: 'M-03 主轴过热' })
+  assert(!structured.ok && structured.recommendation === null && !structured.records.length, '有查询但 BFF 不可用时不回退到最近案例')
+}
+
 // ---- 4. 校验器单测（直接调 validateParams） ----
 {
   const schema = toolMap.get('fjsp_insert_order').parameters

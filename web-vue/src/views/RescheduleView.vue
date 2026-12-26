@@ -84,6 +84,7 @@
 
       <!-- 第 4 步：模式与参数 -->
       <div v-else-if="wizard.step === 3">
+        <ExperienceCases v-if="selectedEvent" :event="selectedEvent" />
         <h3 style="margin:0 0 12px;font-size:15px">选择重调度模式</h3>
         <label v-for="c in modeCards" :key="c.value"
           :style="`display:block;border:1px solid ${wizard.mode === c.value ? '#409eff' : '#dcdfe6'};border-radius:4px;padding:12px 14px;margin-bottom:10px;cursor:pointer`">
@@ -147,6 +148,7 @@ import { useSharedStore } from '../stores/shared';
 import { useRescheduleStore } from '../stores/reschedule';
 import AsyncPage from '../components/AsyncPage.vue';
 import ErrorBox from '../components/ErrorBox.vue';
+import ExperienceCases from '../components/ExperienceCases.vue';
 import AiInsightCard from '../components/AiInsightCard.vue';
 
 const WIZARD_STEPS = ['选择原计划', '选择事件', '影响范围预览', '模式与参数', '确认提交'];
@@ -161,8 +163,8 @@ const aiActions = [{
   prompt: () => {
     const ev = selectedEvent.value;
     if (!ev) return '请先在向导第 2 步选择一个扰动事件，然后我来推荐重调度策略。';
-    const scenario = `事件 ${ev.eventCode}（${ev.subType || ev.eventType}，设备 ${ev.machineId || '-'}，发生时间 ${ev.occurredAt}）`;
-    return `针对${scenario}（事件 id=${wizard.eventId}），请用 fjsp_experience_query 查询同类历史处置（query 参数传该情景的自然语言描述），推荐重调度模式（LOCAL_RESCHEDULE / FULL_RESCHEDULE）与权重配置，并说明历史依据。只给建议，不要执行 fjsp_reschedule。`;
+    const scenario = `事件 ${ev.eventCode}（${ev.subType || ev.eventType}，设备 ${ev.machineId || '-'}，维修分钟数 ${ev.repairDurationMinutes ?? '未知'}，记录 ${ev.note || '无'}，发生时间 ${ev.occurredAt}）`;
+    return `针对${scenario}（事件 id=${wizard.eventId}），请用 fjsp_experience_query 查询同类历史处置（eventType、machineId、note、repairDurationMinutes 使用已登记值，query 传情景描述），推荐重调度模式（LOCAL_RESCHEDULE / FULL_RESCHEDULE）与权重配置，并列出引用的案例与条件差异。若未命中、依据不足或检索失败，说明原因，建议比较本次两套求解结果，不引用最近记录或推断权重。只给建议，不要执行 fjsp_reschedule。`;
   },
 }];
 

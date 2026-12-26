@@ -59,7 +59,7 @@ type FeedbackRecord = {
   note?: string
 }
 
-type ScoredRecord = ExperienceRecord & { score: number; scoreText: string; effectiveOutcome: Outcome | null; quality: number }
+type ScoredRecord = ExperienceRecord & { evidence: { same: string[]; different: string[] }; score: number; scoreText: string; effectiveOutcome: Outcome | null; quality: number }
 
 // ---------- 记录加载、反馈合并与质量分 ----------
 function readExperience(): ExperienceRecord[] {
@@ -251,7 +251,7 @@ function recommendationFor(records: ExperienceRecord[], feedback: Map<string, Fe
   const stats: Record<string, { mode: string; count: number; tardinessSum: number; deltaPlanSum: number; deltaPlanCount: number }> = {}
   for (const r of records) {
     const oc = effectiveOutcome(r, feedback)
-    if (oc && NEGATIVE_OUTCOMES.has(oc)) continue
+    if (r.resultStatus === 'INFEASIBLE' || (oc && NEGATIVE_OUTCOMES.has(oc))) continue
     if (!r.mode || typeof r.kpiDiff?.weightedTardinessMinutes !== 'number') continue
     const s = (stats[r.mode] ??= { mode: r.mode, count: 0, tardinessSum: 0, deltaPlanSum: 0, deltaPlanCount: 0 })
     s.count += 1
@@ -272,14 +272,48 @@ function recommendationFor(records: ExperienceRecord[], feedback: Map<string, Fe
   return ranked.length
     ? {
         mode: ranked[0].mode,
-        reason: `历史 ${ranked[0].count} 次同类处置平均加权拖期差值 ${ranked[0].avgWeightedTardinessDiff}，为各模式最优`,
+        reason: `历史 ${ranked[0].count} 次同类处置平均加权拖期差值 ${ranked[0].avgWeightedTardinessDiff} 分钟`,
         byMode: ranked,
       }
     : null
 }
 
+type QueryContext = {
+  eventType?: string; query?: string; limit?: number; loadLevel?: string; dueUrgency?: string;
+  machineId?: string; repairDurationMinutes?: number; note?: string;
+}
+
+// Ranking alone cannot establish relevance. Require details present in the source record.
+function evidenceFor(record: ExperienceRecord, opts: QueryContext) {
+  const same: string[] = [], different: string[] = []
+  const machine = opts.machineId || opts.query?.match(/\bM-\d+\b/i)?.[0]
+  const sameMachine = !!machine && machine.toUpperCase() === record.machineId?.toUpperCase()
+  function compare(label: string, current?: string | number, historical?: string | number) {
+    if (current == null || historical == null) return
+    if (current === historical) same.push(label + '：' + current)
+    else different.push(label + '：本次 ' + current + '，历史 ' + historical)
+  }
+  compare('设备', machine?.toUpperCase(), record.machineId?.toUpperCase())
+  compare('维修时长（分钟）', opts.repairDurationMinutes, record.repairDurationMinutes)
+  compare('负荷', opts.loadLevel, record.loadLevel)
+  compare('交期紧迫度', opts.dueUrgency, record.dueUrgency)
+  function terms(text: string) {
+    const specific = text.replace(/\bM-\d+\b|\b(?:BREAKDOWN|NEW_ORDER|URGENT_INSERT|NORMAL_APPEND)\b|设备|故障|机床|维修|停机|分钟|紧急插单|新订单|插单|告警|事件|发生时间|预计/gi, ' ')
+    return new Set(tokenize(specific).filter(t => t.length >= 2 && !/^[\d.:-]+$/.test(t)))
+  }
+  const queryTerms = terms(opts.note ?? opts.query ?? '')
+  const sourceTerms = terms(record.note || '')
+  const overlap = [...queryTerms].filter(t => sourceTerms.has(t))
+  const noteMatch = overlap.length > 0 && overlap.length >= Math.min(2, queryTerms.size)
+    && overlap.length / queryTerms.size >= 0.5
+  if (noteMatch) same.push('描述用词：' + overlap.slice(0, 5).join('、'))
+  const sameDuration = opts.repairDurationMinutes != null && opts.repairDurationMinutes === record.repairDurationMinutes
+  if (!noteMatch && !(queryTerms.size === 0 && sameMachine && sameDuration)) return null
+  return { same, different }
+}
+
 // ---------- 查询入口 ----------
-export async function experienceQuery(opts: { eventType?: string; query?: string; limit?: number; loadLevel?: string; dueUrgency?: string }) {
+export async function experienceQuery(opts: QueryContext) {
   const lines = readExperience()
   const feedback = latestFeedbackById(lines)
   const all = lines.filter((l) => l.kind !== 'feedback')
@@ -324,18 +358,21 @@ export async function experienceQuery(opts: { eventType?: string; query?: string
   if (allVectors) {
     const embed = await getEmbedder().catch(() => null)
     if (embed) {
-      const [qv] = await embed(['query: ' + query])
-      const sims = poolIdx.map((i) => cosine(qv, allVectors[i]))
-      const vecRanking = sims.map((s, i) => [s, i] as const).sort((a, b) => b[0] - a[0]).map(([, i]) => i)
-      fused = rrfFuse([vecRanking, bm25Ranking])
-      retrieval = 'hybrid'
+      const [qv] = await embed(['query: ' + query]).catch(() => [])
+      if (qv) {
+        const sims = poolIdx.map((i) => cosine(qv, allVectors[i]))
+        const vecRanking = sims.map((s, i) => [s, i] as const).sort((a, b) => b[0] - a[0]).map(([, i]) => i)
+        fused = rrfFuse([vecRanking, bm25Ranking])
+        retrieval = 'hybrid'
+      }
     }
   }
 
   // 降权策略：默认 downweight（负面 outcome 以低质量分压底但保留兜底）；
   // filter 模式下剔除负面记录，若全部负面则回落 downweight（空结果回落语义不变）
   const policy = negativePolicy()
-  let candidateIdx = pool.map((_, i) => i)
+  const evidence = pool.map(r => evidenceFor(r, opts))
+  let candidateIdx = pool.map((_, i) => i).filter(i => evidence[i] !== null)
   if (policy === 'filter') {
     const kept = candidateIdx.filter((i) => {
       const oc = withQuality(pool[i]).effectiveOutcome
@@ -354,6 +391,7 @@ export async function experienceQuery(opts: { eventType?: string; query?: string
     .slice(0, Math.min(TOP_K, limit))
   const matches: ScoredRecord[] = top.map(({ s, i, effectiveOutcome: oc, quality }) => ({
     ...pool[i],
+    evidence: evidence[i]!,
     score: Math.round(s * 1000) / 1000,
     scoreText: `${retrieval === 'hybrid' ? 'RRF' : 'BM25'} ${fused[i].toFixed(4)} ×质量 ${quality.toFixed(3)}`,
     effectiveOutcome: oc,
@@ -367,7 +405,7 @@ export async function experienceQuery(opts: { eventType?: string; query?: string
     matched: matches.length,
     query,
     records: matches,
-    recommendation: recommendationFor(matches.length ? matches : pool.slice(-limit), feedback),
+    recommendation: recommendationFor(matches, feedback),
   }
 }
 

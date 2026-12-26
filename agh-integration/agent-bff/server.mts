@@ -55,6 +55,7 @@
 //       AGENT_BFF_APPROVAL_TTL_MS（审批有效期，默认 5 分钟）,
 //       AGH_OWNER_FILE / AGENT_BFF_STORE_FILE / AGENT_BFF_SESSION_ID_FILE / AGENT_BFF_AUDIT_FILE / AGENT_BFF_APPROVALS_FILE / AGENT_BFF_BUFFER_CAP（测试隔离覆盖用）
 //       FJSP_WORKFLOW_DIR（审计聚合读取工作流检查点目录，默认 ~/.agh/fjsp-workflows，与 workflow/checkpoint.mts 同约定）
+import { ALARM_IMAGE_LIMIT, recognizeAlarm, visionKey, VisionError } from './alarm-vision.mts'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { appendFileSync, chmodSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
@@ -1659,6 +1660,9 @@ const server = createServer(async (req, res) => {
       const body = await readBody(req)
       if (!checkBody('POST', '/agent-api/rag/experience-query', body, res)) return
       const result = await experienceQuery({
+        machineId: typeof body.machineId === 'string' ? body.machineId : undefined,
+        repairDurationMinutes: typeof body.repairDurationMinutes === 'number' ? body.repairDurationMinutes : undefined,
+        note: typeof body.note === 'string' ? body.note : undefined,
         eventType: typeof body.eventType === 'string' ? body.eventType : undefined,
         query: typeof body.query === 'string' ? body.query : undefined,
         limit: typeof body.limit === 'number' ? body.limit : undefined,
@@ -1666,6 +1670,22 @@ const server = createServer(async (req, res) => {
         dueUrgency: typeof body.dueUrgency === 'string' ? body.dueUrgency : undefined,
       })
       return sendJsonChecked(res, 200, result, RAG_QUERY_RESULT, 'rag/experience-query')
+    }
+    if (req.method === 'POST' && path === '/agent-api/alarms/recognize') {
+      if (!req.headers.authorization?.startsWith('Bearer ')) return sendJson(res, 401, { error: 'unauthorized' })
+      const user = await requireAuth(req, url, res)
+      if (!user) return
+      if (!['ADMIN', 'DISPATCHER'].includes(user.role)) return sendJson(res, 403, { error: 'forbidden', detail: '仅调度员和管理员可识别告警截图。' })
+      if (Number(req.headers['content-length']) > ALARM_IMAGE_LIMIT) return sendJson(res, 413, { error: 'body_too_large', detail: '截图超过 10 MB。' })
+      try {
+        const image = await readRawBody(req, ALARM_IMAGE_LIMIT)
+        const fields = await recognizeAlarm(image, await visionKey())
+        return sendJson(res, 200, fields)
+      } catch (err) {
+        if (err instanceof VisionError) return sendJson(res, err.status, { error: err.code, detail: err.message })
+        if (err instanceof Error && err.message === 'body_too_large') return sendJson(res, 413, { error: 'body_too_large', detail: '截图超过 10 MB。' })
+        throw err
+      }
     }
     if (req.method === 'POST' && path === '/agent-api/import/upload') {
       // 导入文件暂存：body 为文件原始二进制（不解析 multipart，前端 fetch(body: file)

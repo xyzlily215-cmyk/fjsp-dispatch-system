@@ -10,7 +10,7 @@
  * （import type，构建期擦除、零运行时成本），本文件不再手写协议类型；事件名运行时
  * 清单 STREAM_EVENTS 与契约注册表的一致性由 agent-bff/test-contract-api.mts 强制。 */
 import type {
-  AgentHealth, AgentPageContext, ChatAccepted, ApprovalInfo,
+  RagQueryRequest, AgentHealth, AgentPageContext, ChatAccepted, ApprovalInfo,
   AgentStreamEvents, AgentEventName, StreamTicket, ConversationSnapshot, ConversationSummary,
 } from '../../../agh-integration/agent-bff/contract/types';
 
@@ -88,6 +88,28 @@ async function get<T>(path: string): Promise<T> {
   if (res.status === 401) throw new AgentApiError('unauthorized', AUTH_MESSAGE);
   if (!res.ok) throw new AgentApiError(data.error || String(res.status), data.detail || data.error || '请求失败');
   return data as T;
+}
+
+export async function recognizeAlarmScreenshot(file: File, signal: AbortSignal): Promise<{
+  machineId: string | null; occurredAt: string | null; repairDurationMinutes: number | null; note: string | null;
+}> {
+  let response: Response;
+  try {
+    response = await fetch(AGENT_API_BASE + '/alarms/recognize', {
+      method: 'POST', body: file, headers: agentAuthHeaders(),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(75000)]),
+    });
+  } catch {
+    throw new AgentApiError('network', '识别服务连接失败或超时，请稍后重试。');
+  }
+  const data = await response.json().catch(() => null);
+  if (response.status === 401) throw new AgentApiError('unauthorized', AUTH_MESSAGE);
+  if (!response.ok || !data) throw new AgentApiError(data?.error || 'vision_failed', data?.detail || '识别服务未返回结果，请稍后重试。');
+  return data;
+}
+
+export function queryExperience(context: RagQueryRequest) {
+  return post('/rag/experience-query', context);
 }
 
 export function agentHealth(): Promise<AgentHealth> {

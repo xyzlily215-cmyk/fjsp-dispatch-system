@@ -59,6 +59,11 @@ export interface StreamTicket {
 
 /** POST /agent-api/rag/experience-query 请求体 */
 export interface RagQueryRequest {
+  machineId?: string;
+  note?: string;
+  repairDurationMinutes?: number;
+  loadLevel?: string;
+  dueUrgency?: string;
   eventType?: string;
   query?: string;
   limit?: number;
