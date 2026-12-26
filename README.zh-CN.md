@@ -18,6 +18,10 @@
 
 本科毕业设计项目：面向单车间的动态柔性车间生产调度与仿真决策系统，覆盖「基础数据维护 → 基线排程 → 事件录入（设备故障 / 紧急插单）→ 局部 / 完全重调度 → 方案对比 → 审核发布 → 执行反馈」的完整业务闭环。系统以 [Agnes Harness（AGH）](https://github.com/AgnesAI-Labs/agnes-harness) 为智能体运行底座提供 AI 调度副驾，并可经 MHS/AgnesHub 接入车间设备，形成数字孪生体验。
 
+## 参赛作品与开发成员
+
+开发成员：熊英孜。独立完成调度算法、业务服务、Web 前端、智能体集成与测试。国赛参赛分支为 `agent-arch-opt`，业务代码基准为 `edc28e7`。本地配置见 [.env.example](.env.example)，服务端部署配置见 [deploy/env.prod.example](deploy/env.prod.example)，智能体底座构建见 [agh-integration/README.md](agh-integration/README.md)。
+
 ## 项目介绍
 
 ### 项目背景

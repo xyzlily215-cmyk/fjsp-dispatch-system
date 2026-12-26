@@ -18,6 +18,10 @@ English | [简体中文](README.zh-CN.md)
 
 An undergraduate capstone project: a full-loop production scheduling and simulation decision system for a single dynamic flexible job shop, covering **master data → baseline scheduling → disturbance events (machine breakdown / urgent order insertion) → local / full rescheduling → plan comparison → review & release → execution feedback**. The system runs an agentic AI copilot on top of [Agnes Harness (AGH)](https://github.com/AgnesAI-Labs/agnes-harness) and can attach to workshop devices through MHS/AgnesHub for a digital-twin experience.
 
+## Competition team
+
+Project author: 熊英孜 (solo developer). The author implemented the scheduling algorithm, business services, web interface, agent integration and tests. For the national competition, use the `agent-arch-opt` branch. See the [Chinese setup guide](README.zh-CN.md) and [production environment template](deploy/env.prod.example).
+
 ## Project Overview
 
 ### Background
